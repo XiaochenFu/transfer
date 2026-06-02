@@ -1,6 +1,6 @@
 # Pump 3D Viewer / 显微镜 3D 元件交互标注
 
-> **状态：KS1 BBOX 预览完成，STL mesh 已导出，待替换**  
+> **状态：CM502 显微镜 BBOX 预览完成（100/607 shells），KS1 完整 pipeline 跑通**  
 > 目录：`work/pump-3d-viewer`  
 > 开始：2025-06-02
 
@@ -16,18 +16,19 @@
 
 ### Thorlabs CAD 模型的真实情况
 
-**已下载验证了 3 个产品**（OT1 物镜转台、KS1 位移台、KM100 镜架）：
+**已下载验证了 4 个产品**：
 
-| 产品 | 类型 | STEP | 装配层级 | Solid Body数 |
-|------|------|------|---------|-------------|
-| OT1 | 物镜转台 | 891KB | ❌ 单零件 | 4个 |
-| KS1 | 位移台 | 7.5MB | ❌ 单零件 | 34个 |
-| KM100 | 镜架 | 3.4MB | ❌ 单零件 | 17个 |
+| 产品 | 类型 | STEP | 实体类型 | Shell/Body | 格式 |
+|------|------|------|---------|-----------|------|
+| KS1 | 位移台 | 7.5MB | MANIFOLD_SOLID_BREP | 34 body | 实体 |
+| OT1 | 物镜转台 | 891KB | MANIFOLD_SOLID_BREP | 4 body | 实体 |
+| CM502 | 显微镜 | 97MB | OPEN_SHELL | 607 shell | **曲面** |
+| MLJ050 | 升降台 | 8.6MB | OPEN_SHELL | 89 shell | **曲面** |
 
 **关键结论**：
-1. Thorlabs 所有 CAD 都是**单个零件**，`NEXT_ASSEMBLY_USAGE_OCCURRENCE=0`
-2. Thorlabs 只卖零部件不卖整机，所以 CAD 文件天生是单件 — 没有"由多个子零件组成的显微镜"
-3. 每个 STEP 文件内部有若干无名 solid body（实体），但这些 body 没有有意义的名称，只是纯几何
+1. Thorlabs CAD 都是**单零件**，`NEXT_ASSEMBLY_USAGE_OCCURRENCE=0`
+2. **两种 STEP 格式**：实体模型（MANIFOLD_SOLID_BREP）和曲面模型（OPEN_SHELL），需要不同处理 pipeline
+3. 实体模型用纯 Python 解析即可，曲面模型必须用 FreeCAD
 
 **对项目的影响**：
 - 原来设想的"下载一个显微镜装配体→拆零件→标注"这条路走不通
@@ -39,14 +40,15 @@
 - [x] 离心泵 programmatic 3D 模型 + 交互（`index.html`）
 - [x] 桃子解剖 PBR 模型 + 交互（`peach.html`）
 - [x] Three.js 零件选择/高亮/爆炸视图 pipeline 验证通过
-- [x] Thorlabs KS1 STEP 下载并解析：34 个 solid body，按图纸分 7 组
-- [x] BBOX 占位渲染（`ks1_viewer.html`）：旋转/缩放/点选/爆炸/透视 ✅
-- [x] FreeCAD headless 导出 30 个真实 STL mesh（`ks1_bodies/`）
+- [x] **KS1**：34 solid body → 7 组 → BBOX viewer（`ks1_viewer.html`）
+- [x] **CM502**：607 shell → 100 取 top100 → 4 组面数分级 → BBOX+STL viewer（`cm502_viewer.html`）
+- [x] FreeCAD headless shell 分析 + STL 导出脚本（`scripts/`）
+- [x] Puppeteer Thorlabs 下载脚本（支持 103MB 大文件）
+- [x] 两种 STEP 格式识别（实体 vs 曲面，Phase 0.5）
 
 ### 待解决
-- [ ] 用 STLLoader 替换 BBOX geometry
-- [ ] 从图纸补充零件名称/描述
-- [ ] 响应式移动端适配
+- [ ] CM502 按手册 page 8 组件分组（待人工在 FreeCAD 中标注）
+- [ ] 移动端响应式适配
 
 ## 三条可能路线
 
@@ -72,73 +74,52 @@
 - ❌ 不是 Thorlabs 商业产品的外观
 - ❌ 主要是 3D 打印件，外观不如 Thorlabs 精致
 
-## 实际采用方案：路线 B（Solid Body 拆分）
+## 实际采用方案
 
-KS1 有 34 个 solid body，用 Python 解析 STEP 提取 bbox → 按图纸分组 → Three.js BBOX 预览 → FreeCAD 导出真实 STL。
+**路线 B（Solid Body / Shell 拆分）**：
+- KS1（实体）：纯 Python STEP 解析 → 34 body → 7 组
+- CM502（曲面）：FreeCAD headless 分析 → 607 shell → top 100 → 面数分级 4 组
+- 两种格式共享同一个 BBOX viewer 架构，数据源不同
 
 ## 项目文件结构
 
 ```
 pump-3d-viewer/
-├── index.html           # 离心泵 3D 教学模型
-├── peach.html           # 桃子解剖模型
-├── ks1_viewer.html      # KS1 精密运动镜架 3D 交互
-├── ks1_body_map.json    # Body 尺寸/坐标/分组数据
+├── index.html              # 离心泵 3D 教学模型
+├── peach.html              # 桃子解剖模型
+├── ks1_viewer.html         # KS1 精密运动镜架 (34 body, BBOX)
+├── ks1_body_map.json       # KS1 分组数据
+├── cm502_viewer.html       # CM502 显微镜 (top 100/607, BBOX+STL)
+├── cm502_body_map.json     # CM502 分组数据 (mm→m 已转换)
 ├── cad_models/
-│   ├── KS1-Step.step    # Thorlabs 原始 STEP (7.5MB, 34 bodies)
-│   └── KS1-drawing.png  # 工程图纸截图
-├── ks1_bodies/          # FreeCAD 导出的 30 个 STL mesh
-│   └── body_000~029.stl
+│   ├── KS1-Step.step       # 7.5MB, 34 solid body
+│   ├── KS1-drawing.png
+│   ├── OT1-*               # 参考用，不动
+│   └── cm502/
+│       ├── CM502-Step.step # 97MB, 607 shell
+│       └── shells.json     # FreeCAD 分析结果 (99K)
+├── ks1_bodies/             # KS1 STL 导出 (30 files)
+├── cm502_meshes/           # CM502 STL 导出 (top 5)
+├── scripts/                # 分析和下载脚本
+│   ├── analyze_cm502.py
+│   ├── analyze_cm502_v2.py
+│   ├── export_shells.py
+│   └── dl_cm502_long.js
 ├── README.md
 └── FAILURES.md
 ```
-
-## 技术方案调查
-
-### STEP → glTF 转换工具
-
-| 工具 | ⭐ | 语言 | 零件层级保留 | 备注 |
-|------|-----|------|-------------|------|
-| [wangerzi/3d-model-convert-to-gltf](https://github.com/wangerzi/3d-model-convert-to-gltf) | 308 | JS/C++ | ❌ 已知bug缺失 | 功能最全但明确标注 "stp→gltf missing node" |
-| [s1mb1o/step2gltf](https://github.com/s1mb1o/step2gltf) | 11 | C++ (OCCT) | ✅ 截图显示保留 | 基于 OpenCascade 原生 glTF writer，需要编译 OCCT |
-| [vxmdesign/stp2gltf](https://github.com/vxmdesign/stp2gltf) | 27 | JS | 不确定 | Web端工具 |
-| [xslasd/step2glb](https://github.com/xslasd/step2glb) | 32 | Go | 不确定 | 多格式支持 |
-
-### OCCT (OpenCascade) 相关
-
-- **`RWGltf_CafWriter`**（OCCT 7.5+）：原生支持带装配层级的 glTF 导出
-- **`andymai/occt-wasm`**（9⭐）：OCCT 编译为 WebAssembly，可在浏览器端做 STEP 解析
-- **pythonOCC** / **CadQuery**：Python 绑定的 OCCT，可脚本化处理 STEP 装配体
-
-### 零件标注方案
-
-**理想流程**：
-```
-Thorlabs STEP → (OCCT) → glTF 保留零件名 → Three.js 加载 → 自动生成标注
-```
-
-**现实问题**：
-1. STEP 文件内零件名可能是 `Part_001`, `Part_002` 这种无意义名称
-2. 需要手动建立 `Part_001 → "物镜"` 的映射表
-3. 如果转换丢失了层级，所有零件合并成一个 mesh，那就需要先在 CAD 工具里拆
-
-**可能路线**：
-1. **Blender + python 脚本**：导入 STEP → 手动/半自动分组零件 → 导出 glTF
-2. **FreeCAD 脚本**：用 FreeCAD Python API 读取装配体结构，按零部件名导出独立 STL/glTF
-3. **Thorlabs 单零件下载**：如果 Thorlabs 支持逐个零件下载，绕过拆解问题
 
 ## 运行方式
 
 ```bash
 cd pump-3d-viewer
 python3 -m http.server 8765
-# 浏览器打开 http://localhost:8765/ks1_viewer.html
+# KS1: http://localhost:8765/ks1_viewer.html
+# CM502: http://localhost:8765/cm502_viewer.html
 ```
-
 > ⚠️ 不能直接 `file://` 打开 — fetch JSON 会被 CORS 拦截。
 
 ## 下一步
 
-1. 用 Three.js STLLoader 替换 BBOX geometry
-2. 从 KS1 图纸补充零件名和描述
-3. 移动端响应式适配
+1. CM502 按手册 page 8 组件分组（待人工在 FreeCAD 中标注）
+2. 移动端响应式适配
