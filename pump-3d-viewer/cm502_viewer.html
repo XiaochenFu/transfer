@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CM502 Cerna 显微镜 — 3D 分解标注</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #1a1a2e; overflow: hidden; height: 100vh; display: flex; }
+
+  #canvas-container { flex: 1; position: relative; cursor: grab; }
+  #canvas-container:active { cursor: grabbing; }
+  #canvas-container.pointer { cursor: pointer; }
+
+  #info-hint {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: rgba(0,0,0,0.75); color: #999; padding: 8px 20px;
+    border-radius: 20px; font-size: 13px; pointer-events: none;
+  }
+
+  #sidebar {
+    width: 320px; background: #16213e; color: #e0e0e0; display: flex; flex-direction: column;
+    border-left: 1px solid #0f3460; overflow-y: auto;
+  }
+  #sidebar h2 { padding: 20px 18px 12px; font-size: 16px; color: #e94560; border-bottom: 1px solid #0f3460; }
+  #part-info { padding: 18px; flex: 1; }
+  #part-info .placeholder { color: #666; font-size: 14px; text-align: center; padding: 40px 0; }
+  #part-info .name { font-size: 20px; font-weight: 700; color: #e94560; margin-bottom: 4px; }
+  #part-info .desc { font-size: 13px; line-height: 1.7; color: #ccc; }
+
+  #part-list { padding: 0 18px 18px; }
+  #part-list h3 { font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 10px; }
+  .part-btn {
+    display: block; width: 100%; text-align: left; padding: 8px 12px; margin-bottom: 4px;
+    background: #1a1a3e; border: 1px solid #0f3460; color: #aaa; border-radius: 8px;
+    font-size: 12px; cursor: pointer; transition: all 0.2s;
+  }
+  .part-btn:hover { background: #0f3460; color: #fff; border-color: #e94560; }
+  .part-btn.active { background: #e94560; color: #fff; border-color: #e94560; }
+
+  .mode-bar { display: flex; gap: 8px; padding: 0 18px 16px; }
+  .mode-btn {
+    flex: 1; padding: 8px; border: 1px solid #0f3460; color: #999; border-radius: 8px;
+    font-size: 12px; cursor: pointer; text-align: center; transition: all 0.2s;
+    background: rgba(255,255,255,0.03);
+  }
+  .mode-btn:hover { border-color: #e94560; color: #fff; }
+  .mode-btn.active { background: #e94560; color: #fff; border-color: #e94560; }
+
+  #bbox-note { padding: 0 18px 18px; color: #555; font-size: 11px; text-align: center; }
+</style>
+</head>
+<body>
+
+<div id="canvas-container">
+  <div id="info-hint">🖱️ 拖拽旋转 · 滚轮缩放 · 右键平移 · 点击零件查看</div>
+</div>
+
+<div id="sidebar">
+  <h2>🔬 CM502 Cerna 显微镜</h2>
+  <div class="mode-bar">
+    <button class="mode-btn active" data-mode="assembled">组装</button>
+    <button class="mode-btn" data-mode="exploded">分解</button>
+    <button class="mode-btn" data-mode="xray">透视</button>
+  </div>
+  <div id="part-info">
+    <div class="placeholder">👆 点击模型上的零件<br>或从下方列表选择</div>
+  </div>
+  <div id="part-list">
+    <h3>零件分组</h3>
+  </div>
+  <div id="bbox-note">🔬 Top 5/100 shells: STL mesh · 其余: BBOX · 共 607 shells</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+
+const response = await fetch('cm502_body_map.json');
+const bodyData = await response.json();
+
+// Scene
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#1a1a2e');
+scene.fog = new THREE.Fog('#1a1a2e', 1, 5);
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.02, 20);
+camera.position.set(0.4, 0.5, 0.8);
+camera.lookAt(0, 0.15, 0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+container.appendChild(renderer.domElement);
+
+// Lights
+scene.add(new THREE.AmbientLight('#4466aa', 2));
+const key = new THREE.DirectionalLight('#ffffff', 3);
+key.position.set(0.5, 0.8, 0.5);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.near = 0.01;
+key.shadow.camera.far = 10;
+key.shadow.camera.left = -1; key.shadow.camera.right = 1;
+key.shadow.camera.top = 1; key.shadow.camera.bottom = -1;
+scene.add(key);
+scene.add(new THREE.DirectionalLight('#8899cc', 1).position.set(-0.3, 0.2, -0.4));
+scene.add(new THREE.DirectionalLight('#ff8866', 0.8).position.set(0, -0.1, 0.4));
+
+// Controls
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.15, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.1;
+controls.maxDistance = 3;
+controls.update();
+
+// Grid
+const grid = new THREE.PolarGridHelper(2, 32, 24, 64, '#333355', '#222244');
+scene.add(grid);
+
+// Group colors
+const groupColors = {};
+for (const [gname, gdata] of Object.entries(bodyData.groups)) {
+  groupColors[gname] = new THREE.Color(gdata.color);
+}
+
+// Load STL for shells that have files, BBOX for rest
+const allMeshes = {};
+const groupMeshes = {};
+const groupDataMap = {};
+const groupOrder = ['main_body', 'large_part', 'medium_part', 'small_part'];
+const MIN_SIZE = 0.001;
+const stlLoader = new STLLoader();
+const hasSTL = {}; // populated below
+
+// Try to load STL for each body
+const loadPromises = bodyData.bodies.map(async (body) => {
+  const [cx, cy, cz] = body.center;
+  const gname = body.group;
+  const mat = new THREE.MeshStandardMaterial({
+    color: groupColors[gname] || 0x334455,
+    roughness: 0.35, metalness: 0.4
+  });
+
+  let mesh;
+  const stlPath = `cm502_meshes/shell_${String(body.id).padStart(3, '0')}.stl`;
+  try {
+    const geo = await stlLoader.loadAsync(stlPath);
+    geo.scale(0.001, 0.001, 0.001);
+    geo.computeVertexNormals();
+    mesh = new THREE.Mesh(geo, mat);
+    mesh.material = mat.clone();
+    mesh.material.side = THREE.DoubleSide;
+    mesh.material.flatShading = true;
+    mesh.position.set(0, 0, 0);
+    hasSTL[body.id] = true;
+  } catch {
+    // Fallback to BBOX
+    const [sx, sy, sz] = body.size.map(s => Math.max(s, MIN_SIZE));
+    mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+    mesh.position.set(cx, cy, cz); // BBOX needs position
+    hasSTL[body.id] = false;
+  }
+
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.name = `shell_${body.id}`;
+  mesh.userData = { bodyId: body.id, group: gname, size: body.size, 
+    originalPos: hasSTL[body.id] ? new THREE.Vector3(0,0,0) : new THREE.Vector3(cx, cy, cz) };
+  allMeshes[body.id] = mesh;
+
+  if (!groupMeshes[gname]) {
+    groupMeshes[gname] = new THREE.Group();
+    groupMeshes[gname].name = gname;
+    groupDataMap[gname] = bodyData.groups[gname];
+    scene.add(groupMeshes[gname]);
+  }
+  groupMeshes[gname].add(mesh);
+});
+
+await Promise.all(loadPromises);
+const stlCount = Object.values(hasSTL).filter(Boolean).length;
+console.log(`Loaded ${stlCount} STL meshes, ${bodyData.bodies.length - stlCount} BBOX fallbacks`);
+
+// Sidebar
+const partListEl = document.getElementById('part-list');
+for (const gname of groupOrder) {
+  const gdata = bodyData.groups[gname];
+  if (!gdata) continue;
+  const btn = document.createElement('button');
+  btn.className = 'part-btn';
+  btn.dataset.group = gname;
+  const dot = document.createElement('span');
+  dot.style.cssText = `display:inline-block;width:10px;height:10px;border-radius:50%;background:${gdata.color};margin-right:8px;`;
+  btn.appendChild(dot);
+  btn.appendChild(document.createTextNode(`${gdata.label} (${gdata.desc})`));
+  btn.addEventListener('click', () => selectGroup(gname));
+  partListEl.appendChild(btn);
+}
+
+// Selection
+let selectedGroup = null;
+let highlightMeshes = [];
+
+function selectGroup(gname) {
+  for (const m of highlightMeshes) {
+    if (m.userData.origMaterial) { m.material = m.userData.origMaterial; delete m.userData.origMaterial; }
+  }
+  highlightMeshes = [];
+
+  if (gname === selectedGroup) { selectedGroup = null; updateSidebar(null); updatePartList(null); return; }
+  selectedGroup = gname;
+  const group = groupMeshes[gname];
+  if (!group) return;
+
+  const highlightMat = new THREE.MeshStandardMaterial({
+    color: groupColors[gname], roughness: 0.2, metalness: 0.1,
+    emissive: groupColors[gname], emissiveIntensity: 0.5
+  });
+  group.traverse(child => {
+    if (child.isMesh) {
+      child.userData.origMaterial = child.material;
+      child.material = highlightMat;
+      highlightMeshes.push(child);
+    }
+  });
+
+  updateSidebar(groupDataMap[gname]);
+  updatePartList(gname);
+
+  const box = new THREE.Box3().setFromObject(group);
+  const center = new THREE.Vector3(); box.getCenter(center);
+  controls.target.lerp(center, 0.4);
+}
+
+function updateSidebar(gdata) {
+  const el = document.getElementById('part-info');
+  if (!gdata) { el.innerHTML = '<div class="placeholder">👆 点击模型上的零件<br>或从下方列表选择</div>'; return; }
+  el.innerHTML = `<div class="name">${gdata.label}</div><div class="desc">${gdata.desc}</div>`;
+}
+function updatePartList(gname) {
+  document.querySelectorAll('.part-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.group === gname));
+}
+
+// Raycasting
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+
+container.addEventListener('click', (e) => {
+  const rect = container.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  const targets = [];
+  for (const gname of groupOrder) {
+    const g = groupMeshes[gname];
+    if (g) g.traverse(c => { if (c.isMesh) targets.push(c); });
+  }
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(targets, false);
+  if (hits.length > 0) { selectGroup(hits[0].object.userData.group); return; }
+  selectGroup(null);
+});
+
+container.addEventListener('pointermove', (e) => {
+  const rect = container.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  const targets = [];
+  for (const gname of groupOrder) {
+    const g = groupMeshes[gname];
+    if (g) g.traverse(c => { if (c.isMesh) targets.push(c); });
+  }
+  raycaster.setFromCamera(pointer, camera);
+  container.classList.toggle('pointer', raycaster.intersectObjects(targets, false).length > 0);
+});
+
+// Modes
+let currentMode = 'assembled';
+const explodeOffsets = {
+  main_body: new THREE.Vector3(0, 0, 0),
+  large_part: new THREE.Vector3(0.15, 0.1, 0.15),
+  medium_part: new THREE.Vector3(-0.1, 0.15, -0.1),
+  small_part: new THREE.Vector3(0.05, -0.15, 0.05),
+};
+
+function animateToPositions(targets, duration = 800) {
+  const startTime = performance.now();
+  const starts = {};
+  for (const [gname, group] of Object.entries(groupMeshes)) { starts[gname] = group.position.clone(); }
+  function anim(time) {
+    const t = Math.min((time - startTime) / duration, 1);
+    const ease = t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2;
+    for (const [gname, target] of Object.entries(targets)) {
+      const g = groupMeshes[gname];
+      if (g) g.position.lerpVectors(starts[gname], target, ease);
+    }
+    if (t < 1) requestAnimationFrame(anim);
+  }
+  requestAnimationFrame(anim);
+}
+
+function setMode(mode) {
+  currentMode = mode;
+  document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  if (mode === 'assembled') {
+    const t = {}; for (const g of Object.keys(groupMeshes)) t[g] = new THREE.Vector3(0,0,0);
+    animateToPositions(t);
+    for (const b of bodyData.bodies) { const m = allMeshes[b.id]; if (m) { m.visible = true; m.material.transparent = false; m.material.opacity = 1; } }
+  } else if (mode === 'exploded') {
+    animateToPositions(explodeOffsets);
+  } else if (mode === 'xray') {
+    const t = {}; for (const g of Object.keys(groupMeshes)) t[g] = new THREE.Vector3(0,0,0);
+    animateToPositions(t);
+    for (const b of bodyData.bodies) {
+      const m = allMeshes[b.id];
+      if (m && b.group !== 'main_body') { m.material.transparent = true; m.material.opacity = 0.3; m.material.depthWrite = false; }
+    }
+  }
+}
+
+document.querySelectorAll('.mode-btn').forEach(btn => btn.addEventListener('click', () => setMode(btn.dataset.mode)));
+
+// Resize
+function resize() {
+  const w = container.clientWidth, h = container.clientHeight;
+  camera.aspect = w/h; camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', resize); resize();
+
+// Render loop
+function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); }
+animate();
+
+// Init
+setTimeout(() => selectGroup('main_body'), 600);
+console.log('🔬 CM502 Cerna 显微镜 3D 加载完成');
+console.log(`  ${bodyData.shown_shells}/${bodyData.total_shells} shells 显示`);
+</script>
+</body>
+</html>

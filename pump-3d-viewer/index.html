@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>离心泵 3D 教学模型</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #1a1a2e; overflow: hidden; height: 100vh; display: flex; }
+
+  #canvas-container { flex: 1; position: relative; cursor: grab; }
+  #canvas-container:active { cursor: grabbing; }
+  #canvas-container.pointer { cursor: pointer; }
+
+  #info-hint {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: rgba(0,0,0,0.7); color: #aaa; padding: 8px 20px; border-radius: 20px;
+    font-size: 14px; pointer-events: none; transition: opacity 0.3s;
+  }
+
+  #sidebar {
+    width: 360px; background: #16213e; color: #e0e0e0; display: flex; flex-direction: column;
+    border-left: 1px solid #0f3460; overflow-y: auto;
+  }
+  #sidebar h2 {
+    padding: 24px 20px 16px; font-size: 20px; color: #e94560;
+    border-bottom: 1px solid #0f3460;
+  }
+  #part-info { padding: 20px; flex: 1; }
+  #part-info .placeholder { color: #666; font-size: 15px; text-align: center; margin-top: 40px; }
+  #part-info .name { font-size: 22px; font-weight: 700; color: #e94560; margin-bottom: 6px; }
+  #part-info .en-name { font-size: 14px; color: #888; margin-bottom: 16px; }
+  #part-info .desc { font-size: 14px; line-height: 1.7; color: #ccc; }
+  #part-info .specs { margin-top: 16px; }
+  #part-info .specs dt { font-size: 12px; color: #888; margin-top: 10px; text-transform: uppercase; letter-spacing: 1px; }
+  #part-info .specs dd { font-size: 14px; color: #ccc; margin-top: 2px; }
+
+  #part-list { padding: 0 20px 20px; }
+  #part-list h3 { font-size: 13px; color: #888; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 10px; }
+  .part-btn {
+    display: block; width: 100%; text-align: left; padding: 10px 14px; margin-bottom: 4px;
+    background: #1a1a3e; border: 1px solid #0f3460; color: #aaa; border-radius: 8px;
+    font-size: 14px; cursor: pointer; transition: all 0.2s;
+  }
+  .part-btn:hover { background: #0f3460; color: #fff; border-color: #e94560; }
+  .part-btn.active { background: #e94560; color: #fff; border-color: #e94560; }
+
+  .explode-btn {
+    margin: 10px 20px 20px; padding: 10px; background: #0f3460; border: 1px solid #1a508b;
+    color: #ccc; border-radius: 8px; font-size: 14px; cursor: pointer; text-align: center;
+    transition: all 0.2s;
+  }
+  .explode-btn:hover { background: #1a508b; color: #fff; }
+  .explode-btn.active { background: #e94560; border-color: #e94560; color: #fff; }
+</style>
+</head>
+<body>
+
+<div id="canvas-container">
+  <div id="info-hint">🖱️ 拖拽旋转 · 滚轮缩放 · 右键平移 · 点击零件查看详情</div>
+</div>
+
+<div id="sidebar">
+  <h2>🔧 离心泵结构</h2>
+  <div id="part-info">
+    <div class="placeholder">👆 点击模型上的零件<br>或从下方列表选择</div>
+  </div>
+  <div id="part-list">
+    <h3>零件列表</h3>
+  </div>
+  <button class="explode-btn" id="explode-btn">💥 分解视图</button>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ── Scene setup ──────────────────────────────────
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#1a1a2e');
+scene.fog = new THREE.Fog('#1a1a2e', 8, 30);
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 50);
+camera.position.set(5, 3.5, 7);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+container.appendChild(renderer.domElement);
+
+// ── Lights ───────────────────────────────────────
+const ambient = new THREE.AmbientLight('#4466aa', 1.5);
+scene.add(ambient);
+
+const key = new THREE.DirectionalLight('#ffffff', 4);
+key.position.set(8, 10, 6);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.near = 0.5;
+key.shadow.camera.far = 40;
+key.shadow.camera.left = -8;
+key.shadow.camera.right = 8;
+key.shadow.camera.top = 8;
+key.shadow.camera.bottom = -8;
+key.shadow.bias = -0.0001;
+scene.add(key);
+
+const fill = new THREE.DirectionalLight('#8899cc', 1.5);
+fill.position.set(-3, 2, -4);
+scene.add(fill);
+
+const rim = new THREE.DirectionalLight('#ff8866', 1.5);
+rim.position.set(0, -2, 5);
+scene.add(rim);
+
+// ── Ground ───────────────────────────────────────
+const groundGeo = new THREE.PlaneGeometry(20, 20);
+const groundMat = new THREE.MeshStandardMaterial({ color: '#222244', roughness: 0.8 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -3.5;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ── Grid helper ──────────────────────────────────
+const grid = new THREE.PolarGridHelper(8, 32, 24, 128, '#333355', '#222244');
+grid.position.y = -3.49;
+scene.add(grid);
+
+// ── Controls ─────────────────────────────────────
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 2.5;
+controls.maxDistance = 15;
+controls.maxPolarAngle = Math.PI * 0.75;
+controls.update();
+
+// ── Materials ────────────────────────────────────
+const matMetal = (color) => new THREE.MeshStandardMaterial({
+  color, roughness: 0.25, metalness: 0.85
+});
+const matBody = new THREE.MeshStandardMaterial({
+  color: '#5588aa', roughness: 0.3, metalness: 0.7
+});
+const matImpeller = new THREE.MeshStandardMaterial({
+  color: '#cc8844', roughness: 0.2, metalness: 0.9
+});
+const matShaft = new THREE.MeshStandardMaterial({
+  color: '#aabbcc', roughness: 0.15, metalness: 0.95
+});
+const matFlange = new THREE.MeshStandardMaterial({
+  color: '#667788', roughness: 0.3, metalness: 0.75
+});
+const matBase = new THREE.MeshStandardMaterial({
+  color: '#445566', roughness: 0.5, metalness: 0.6
+});
+const matSeal = new THREE.MeshStandardMaterial({
+  color: '#334455', roughness: 0.6, metalness: 0.4
+});
+
+const highlightMat = new THREE.MeshStandardMaterial({
+  color: '#e94560', roughness: 0.2, metalness: 0.1, emissive: '#e94560', emissiveIntensity: 0.4
+});
+
+// ── Part registry ────────────────────────────────
+const parts = {};
+const originalMaterials = new Map();
+let selectedPart = null;
+let exploded = false;
+
+function registerPart(name, mesh, info) {
+  mesh.name = name;
+  mesh.userData = { ...info, partName: name, originalPos: mesh.position.clone() };
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parts[name] = mesh;
+  originalMaterials.set(mesh, mesh.material);
+  scene.add(mesh);
+}
+
+// ══════════════════════════════════════════════════
+//  PUMP MODEL CONSTRUCTION
+// ══════════════════════════════════════════════════
+
+// ── 1. Base Plate (底座) ─────────────────────────
+const baseGeo = new THREE.BoxGeometry(2.4, 0.15, 1.6);
+const base = new THREE.Mesh(baseGeo, matBase);
+base.position.set(0, -2.15, 0);
+registerPart('base', base, {
+  label: '底座',
+  enLabel: 'Base Plate',
+  desc: '铸铁底座，用于固定泵体与电机。底部有螺栓孔用于安装。通常采用 HT200 灰铸铁铸造，具有良好减震性能。',
+  specs: { '材料': 'HT200 灰铸铁', '尺寸': '240×160×15mm', '重量': '约 8.5kg' }
+});
+
+// ── 2. Volute Casing (蜗壳) ──────────────────────
+const voluteGroup = new THREE.Group();
+voluteGroup.name = 'casing';
+
+// Main body - two concentric cylinders to form a shell
+const outerCyl = new THREE.Mesh(
+  new THREE.CylinderGeometry(1.2, 1.2, 0.7, 48),
+  matBody
+);
+outerCyl.position.set(0, -1.4, 0);
+outerCyl.castShadow = true;
+
+// Inner cavity visual indicator (darker ring on front face)
+const innerRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.55, 0.05, 16, 48),
+  matMetal('#334455')
+);
+innerRing.position.set(0, -1.4, 0.4);
+innerRing.rotation.x = Math.PI / 2;
+
+// Front plate
+const frontPlate = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.8, 0.8, 0.06, 48),
+  matBody
+);
+frontPlate.position.set(0, -1.4, 0.38);
+
+// Outlet nozzle (top)
+const outletPipe = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.22, 0.22, 0.6, 32),
+  matFlange
+);
+outletPipe.position.set(0.9, -0.85, 0);
+outletPipe.rotation.z = Math.PI / 2;
+
+const outletFlange = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.32, 0.32, 0.08, 32),
+  matFlange
+);
+outletFlange.position.set(1.2, -0.85, 0);
+
+voluteGroup.add(outerCyl, innerRing, frontPlate, outletPipe, outletFlange);
+voluteGroup.children.forEach(c => { c.castShadow = true; c.receiveShadow = true; });
+
+const casing = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), matBody);
+casing.add(voluteGroup);
+casing.position.set(0, 0, 0);
+registerPart('casing', casing, {
+  label: '蜗壳',
+  enLabel: 'Volute Casing',
+  desc: '蜗壳是离心泵的核心部件，将叶轮甩出的高速流体动能转化为压力能。螺旋形流道截面逐渐扩大，使流速降低、压力升高。',
+  specs: { '材料': 'HT250 灰铸铁 / 304不锈钢', '设计压力': '1.6 MPa', '流道形式': '单蜗壳' }
+});
+
+// ── 3. Impeller (叶轮) ───────────────────────────
+const impellerGroup = new THREE.Group();
+impellerGroup.name = 'impeller';
+
+// Back shroud
+const backDisc = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.55, 0.55, 0.06, 48),
+  matImpeller
+);
+// Front shroud
+const frontDisc = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.55, 0.55, 0.06, 48),
+  matImpeller
+);
+frontDisc.position.y = 0.18;
+
+// Hub
+const hub = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.15, 0.18, 0.3, 24),
+  matImpeller
+);
+hub.position.y = 0.06;
+
+// Blades (6 curved blades)
+for (let i = 0; i < 6; i++) {
+  const angle = (i / 6) * Math.PI * 2;
+  const bladeGeo = new THREE.BoxGeometry(0.04, 0.18, 0.45);
+  const blade = new THREE.Mesh(bladeGeo, matImpeller);
+  blade.position.set(
+    Math.cos(angle) * 0.28,
+    0.09,
+    Math.sin(angle) * 0.28
+  );
+  blade.rotation.y = -angle + Math.PI * 0.3;
+  blade.castShadow = true;
+  impellerGroup.add(blade);
+}
+
+impellerGroup.add(backDisc, frontDisc, hub);
+impellerGroup.children.forEach(c => { c.castShadow = true; c.receiveShadow = true; });
+
+const impeller = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), matImpeller);
+impeller.add(impellerGroup);
+impeller.position.set(0, -1.4, 0.15);
+
+registerPart('impeller', impeller, {
+  label: '叶轮',
+  enLabel: 'Impeller',
+  desc: '叶轮是水泵的动力核心。电机通过轴带动叶轮旋转，叶片将机械能传递给流体。本模型为闭式叶轮，带有前后盖板和6片后弯叶片。',
+  specs: { '材料': '304 不锈钢', '直径': 'Φ110mm', '叶片数': '6片后弯式', '转速': '2900 rpm' }
+});
+
+// ── 4. Shaft (轴) ────────────────────────────────
+const shaft = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.1, 0.1, 1.6, 32),
+  matShaft
+);
+shaft.position.set(0, -1.4, -0.65);
+registerPart('shaft', shaft, {
+  label: '泵轴',
+  enLabel: 'Pump Shaft',
+  desc: '泵轴连接电机与叶轮，传递扭矩。轴端有键槽用于固定叶轮。轴颈处装有轴承和机械密封。',
+  specs: { '材料': '40Cr 合金钢', '直径': 'Φ20mm', '调质处理': 'HRC 28-32' }
+});
+
+// ── 5. Suction Flange (吸入法兰) ─────────────────
+const suctionFlange = new THREE.Mesh(
+  new THREE.TorusGeometry(0.42, 0.08, 16, 48),
+  matFlange
+);
+suctionFlange.position.set(0, -1.4, 0.42);
+suctionFlange.rotation.x = Math.PI / 2;
+
+// Flange bolt holes
+for (let i = 0; i < 6; i++) {
+  const angle = (i / 6) * Math.PI * 2;
+  const boltGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.08, 8);
+  const bolt = new THREE.Mesh(boltGeo, matMetal('#556677'));
+  bolt.position.set(
+    Math.cos(angle) * 0.35,
+    -1.4,
+    0.45 + Math.sin(angle) * 0.35
+  );
+  bolt.castShadow = true;
+  scene.add(bolt);
+}
+
+registerPart('suction-flange', suctionFlange, {
+  label: '吸入法兰',
+  enLabel: 'Suction Flange',
+  desc: '吸入法兰连接进水管，流体从此处轴向进入泵体。法兰按 DIN/ANSI 标准设计，配密封垫片。',
+  specs: { '口径': 'DN80', '标准': 'PN16 DIN', '螺栓': '6×M16' }
+});
+
+// ── 6. Discharge Flange (排出法兰) ───────────────
+const dischargeFlange = new THREE.Mesh(
+  new THREE.TorusGeometry(0.28, 0.06, 16, 32),
+  matFlange
+);
+dischargeFlange.position.set(1.22, -0.85, 0);
+
+for (let i = 0; i < 4; i++) {
+  const angle = (i / 4) * Math.PI * 2 + Math.PI / 4;
+  const boltGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.06, 8);
+  const bolt = new THREE.Mesh(boltGeo, matMetal('#556677'));
+  bolt.position.set(
+    1.25,
+    -0.85 + Math.cos(angle) * 0.23,
+    Math.sin(angle) * 0.23
+  );
+  bolt.castShadow = true;
+  scene.add(bolt);
+}
+
+registerPart('discharge-flange', dischargeFlange, {
+  label: '排出法兰',
+  enLabel: 'Discharge Flange',
+  desc: '排出法兰连接出水管，高压流体从此处排出。法兰面朝上，标准配置。',
+  specs: { '口径': 'DN50', '标准': 'PN16 DIN', '螺栓': '4×M14' }
+});
+
+// ── 7. Stuffing Box (填料函/密封腔) ──────────────
+const sealHousing = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.18, 0.2, 0.4, 32),
+  matSeal
+);
+sealHousing.position.set(0, -1.4, -0.35);
+registerPart('seal', sealHousing, {
+  label: '填料函 / 密封腔',
+  enLabel: 'Stuffing Box',
+  desc: '填料函位于泵轴穿出蜗壳处，内装盘根填料或机械密封，防止泵内流体泄漏。需要定期检查和更换。',
+  specs: { '密封形式': '机械密封 / 盘根填料', '轴径': 'Φ20mm', '冷却': '自冲洗' }
+});
+
+// ── Part list sidebar ────────────────────────────
+const partOrder = ['base', 'casing', 'impeller', 'shaft', 'seal', 'suction-flange', 'discharge-flange'];
+const partListEl = document.getElementById('part-list');
+
+partOrder.forEach(name => {
+  const btn = document.createElement('button');
+  btn.className = 'part-btn';
+  btn.textContent = parts[name].userData.label;
+  btn.addEventListener('click', () => selectPart(name));
+  partListEl.appendChild(btn);
+});
+
+// ── Selection ────────────────────────────────────
+function selectPart(name) {
+  // Reset previous
+  if (selectedPart && originalMaterials.has(selectedPart)) {
+    const mesh = selectedPart;
+    const origMat = originalMaterials.get(mesh);
+    if (mesh.children.length > 0) {
+      mesh.children.forEach(c => { if (c.material && c.material !== origMat) c.material = mesh.children.find(x => x.material)?.userData?.orig || c.material; });
+    }
+    mesh.material = origMat;
+  }
+
+  selectedPart = parts[name];
+  if (!selectedPart) return;
+
+  // Highlight
+  selectedPart.material = highlightMat;
+
+  // Update sidebar
+  const info = selectedPart.userData;
+  document.getElementById('part-info').innerHTML = `
+    <div class="name">${info.label}</div>
+    <div class="en-name">${info.enLabel}</div>
+    <div class="desc">${info.desc}</div>
+    <dl class="specs">
+      ${Object.entries(info.specs || {}).map(([k,v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}
+    </dl>
+  `;
+
+  // Update part list
+  document.querySelectorAll('.part-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.part-btn').forEach(b => {
+    if (b.textContent === info.label) b.classList.add('active');
+  });
+
+  // Fly to part
+  const target = selectedPart.position.clone();
+  controls.target.lerp(target, 0.5);
+}
+
+// ── Explode view ─────────────────────────────────
+const explodeBtn = document.getElementById('explode-btn');
+explodeBtn.addEventListener('click', () => {
+  exploded = !exploded;
+  explodeBtn.classList.toggle('active', exploded);
+
+  const offsets = {
+    'base':       new THREE.Vector3(0, -0.8, 0),
+    'casing':     new THREE.Vector3(0, 0, 0),
+    'impeller':   new THREE.Vector3(0, 0, 0.8),
+    'shaft':      new THREE.Vector3(0, 0, -1.6),
+    'seal':       new THREE.Vector3(0, 0.3, -0.3),
+    'suction-flange': new THREE.Vector3(0, 0, 0.5),
+    'discharge-flange': new THREE.Vector3(0.4, 0.2, 0),
+  };
+
+  Object.entries(offsets).forEach(([name, offset]) => {
+    const mesh = parts[name];
+    const orig = mesh.userData.originalPos;
+    const target = exploded
+      ? new THREE.Vector3(orig.x + offset.x, orig.y + offset.y, orig.z + offset.z)
+      : orig.clone();
+
+    // Animate
+    const start = mesh.position.clone();
+    const startTime = performance.now();
+    const duration = 600;
+
+    function animate(time) {
+      const elapsed = time - startTime;
+      const t = Math.min(elapsed / duration, 1.0);
+      // easeInOutCubic
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      mesh.position.lerpVectors(start, target, ease);
+      if (t < 1) requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  });
+});
+
+// ── Raycasting (click to select) ─────────────────
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+
+function getAllMeshes(obj, list = []) {
+  if (obj.isMesh) list.push(obj);
+  if (obj.children) obj.children.forEach(c => getAllMeshes(c, list));
+  return list;
+}
+
+const allMeshes = getAllMeshes(scene);
+// Filter to only our registered parts + their children
+const partNames = new Set(Object.keys(parts));
+const clickableMeshes = allMeshes.filter(m => {
+  let p = m;
+  while (p) {
+    if (p.name && partNames.has(p.name)) return true;
+    p = p.parent;
+  }
+  // Check if mesh belongs to part children
+  for (const name of partNames) {
+    const part = parts[name];
+    if (part && part.children) {
+      for (const child of part.children) {
+        if (getAllMeshes(child).includes(m)) return true;
+      }
+    }
+  }
+  // Direct children of scene that were added (like bolt meshes)
+  return false;
+});
+
+container.addEventListener('click', (e) => {
+  const rect = container.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+  // Cast against all parts and their direct children
+  const testObjects = [];
+  Object.values(parts).forEach(part => {
+    testObjects.push(part);
+    part.traverse(child => { if (child.isMesh) testObjects.push(child); });
+  });
+
+  raycaster.setFromCamera(pointer, camera);
+  const intersects = raycaster.intersectObjects(testObjects, false);
+
+  if (intersects.length > 0) {
+    // Walk up to find the registered part
+    let obj = intersects[0].object;
+    while (obj) {
+      if (obj.name && parts[obj.name]) {
+        selectPart(obj.name);
+        return;
+      }
+      obj = obj.parent;
+    }
+  } else {
+    // Clicked empty space - reset camera target
+    controls.target.set(0, 0, 0);
+  }
+});
+
+// Hover cursor
+container.addEventListener('pointermove', (e) => {
+  const rect = container.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+  const testObjects = [];
+  Object.values(parts).forEach(part => {
+    part.traverse(child => { if (child.isMesh) testObjects.push(child); });
+  });
+
+  raycaster.setFromCamera(pointer, camera);
+  const intersects = raycaster.intersectObjects(testObjects, false);
+  container.classList.toggle('pointer', intersects.length > 0);
+});
+
+// ── Resize ───────────────────────────────────────
+function resize() {
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ── Render loop ──────────────────────────────────
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+
+  // Slow rotation of impeller when not exploded
+  if (!exploded) {
+    impeller.rotation.z += 0.005;
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+
+// ── Initial select ───────────────────────────────
+setTimeout(() => selectPart('casing'), 500);
+
+console.log('🔧 离心泵 3D 模型加载完成');
+console.log('零件:', partOrder.map(n => parts[n].userData.label).join(' / '));
+console.log('操作: 拖拽旋转 | 滚轮缩放 | 右键平移 | 点击零件');
+</script>
+</body>
+</html>

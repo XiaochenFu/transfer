@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KS1 精密运动镜架 — 3D 分解标注</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #1a1a2e; overflow: hidden; height: 100vh; display: flex; }
+
+  #canvas-container { flex: 1; position: relative; cursor: grab; }
+  #canvas-container:active { cursor: grabbing; }
+  #canvas-container.pointer { cursor: pointer; }
+
+  #info-hint {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: rgba(0,0,0,0.75); color: #999; padding: 8px 20px;
+    border-radius: 20px; font-size: 13px; pointer-events: none;
+  }
+
+  #legend-toggle {
+    position: absolute; top: 16px; right: 16px;
+    background: #16213e; border: 1px solid #0f3460; color: #aaa;
+    padding: 8px 14px; border-radius: 8px; font-size: 13px; cursor: pointer;
+    z-index: 10;
+  }
+
+  #sidebar {
+    width: 360px; background: #16213e; color: #e0e0e0; display: flex; flex-direction: column;
+    border-left: 1px solid #0f3460; overflow-y: auto;
+  }
+  #sidebar h2 {
+    padding: 20px 18px 12px; font-size: 18px; color: #e94560;
+    border-bottom: 1px solid #0f3460;
+  }
+  #part-info { padding: 18px; flex: 1; }
+  #part-info .placeholder { color: #666; font-size: 14px; text-align: center; padding: 40px 0; }
+  #part-info .name { font-size: 22px; font-weight: 700; color: #e94560; margin-bottom: 4px; }
+  #part-info .en-name { font-size: 13px; color: #888; margin-bottom: 14px; }
+  #part-info .desc { font-size: 14px; line-height: 1.7; color: #ccc; }
+
+  #part-list { padding: 0 18px 18px; }
+  #part-list h3 { font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 10px; }
+  .part-btn {
+    display: block; width: 100%; text-align: left; padding: 10px 14px; margin-bottom: 4px;
+    background: #1a1a3e; border: 1px solid #0f3460; color: #aaa; border-radius: 8px;
+    font-size: 13px; cursor: pointer; transition: all 0.2s;
+  }
+  .part-btn:hover { background: #0f3460; color: #fff; border-color: #e94560; }
+  .part-btn.active { background: #e94560; color: #fff; border-color: #e94560; }
+
+  .mode-bar { display: flex; gap: 8px; padding: 0 18px 16px; }
+  .mode-btn {
+    flex: 1; padding: 8px; border: 1px solid #0f3460; color: #999; border-radius: 8px;
+    font-size: 12px; cursor: pointer; text-align: center; transition: all 0.2s;
+    background: rgba(255,255,255,0.03);
+  }
+  .mode-btn:hover { border-color: #e94560; color: #fff; }
+  .mode-btn.active { background: #e94560; color: #fff; border-color: #e94560; }
+
+  #bbox-note {
+    padding: 0 18px 18px; color: #555; font-size: 11px; text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<div id="canvas-container">
+  <div id="info-hint">🖱️ 拖拽旋转 · 滚轮缩放 · 右键平移 · 点击零件查看</div>
+  <button id="legend-toggle" title="显示/隐藏灰色底">👁️ 全部显示</button>
+</div>
+
+<div id="sidebar">
+  <h2>🔬 KS1 精密运动镜架</h2>
+  <div class="mode-bar">
+    <button class="mode-btn active" data-mode="assembled">组装</button>
+    <button class="mode-btn" data-mode="exploded">分解</button>
+    <button class="mode-btn" data-mode="xray">透视</button>
+  </div>
+  <div id="part-info">
+    <div class="placeholder">👆 点击模型上的零件<br>或从下方列表选择</div>
+  </div>
+  <div id="part-list">
+    <h3>零件分组</h3>
+  </div>
+  <div id="bbox-note">⚠️ 当前为 BBOX 占位渲染<br>待 FreeCAD 导出真实 mesh 替换</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ── Load body data ──────────────────────────────
+const response = await fetch('ks1_body_map.json');
+const bodyData = await response.json();
+
+// ── Scene setup ──────────────────────────────────
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#1a1a2e');
+scene.fog = new THREE.Fog('#1a1a2e', 5, 20);
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 50);
+camera.position.set(4, 3, 5);
+camera.lookAt(0.4, 1.1, 1.5);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+container.appendChild(renderer.domElement);
+
+// ── Lights ───────────────────────────────────────
+const ambient = new THREE.AmbientLight('#4466aa', 1.8);
+scene.add(ambient);
+const key = new THREE.DirectionalLight('#ffffff', 3);
+key.position.set(6, 8, 5);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.near = 0.1;
+key.shadow.camera.far = 30;
+key.shadow.camera.left = -6; key.shadow.camera.right = 6;
+key.shadow.camera.top = 6; key.shadow.camera.bottom = -6;
+scene.add(key);
+const fill = new THREE.DirectionalLight('#8899cc', 1.2);
+fill.position.set(-3, 2, -4);
+scene.add(fill);
+const rim = new THREE.DirectionalLight('#ff8866', 1);
+rim.position.set(0, -1, 4);
+scene.add(rim);
+
+// ── Controls ─────────────────────────────────────
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0.4, 1.1, 1.5);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 1;
+controls.maxDistance = 12;
+controls.update();
+
+// ── Ground ───────────────────────────────────────
+const grid = new THREE.PolarGridHelper(6, 32, 24, 64, '#333355', '#222244');
+grid.position.set(0.4, 0, 1.5);
+scene.add(grid);
+
+// ── Group colors ─────────────────────────────────
+const groupColors = {};
+for (const [gname, gdata] of Object.entries(bodyData.groups)) {
+  groupColors[gname] = new THREE.Color(gdata.color);
+}
+const ghostColor = new THREE.Color('#334455');
+const ghostMat = new THREE.MeshStandardMaterial({
+  color: ghostColor, roughness: 0.6, metalness: 0.3,
+  transparent: true, opacity: 0.35, depthWrite: false
+});
+
+// ── Build geometry from bboxes ───────────────────
+const allBodyMeshes = {};      // body_id -> mesh
+const groupMeshes = {};        // group_name -> Group
+const groupData = {};          // group_name -> metadata
+const bodyOriginalPos = {};    // body_id -> Vector3
+
+// Bounding box margin
+const MIN_SIZE = 0.02;
+
+for (const body of bodyData.bodies) {
+  const [sx, sy, sz] = body.size.map(s => Math.max(s, MIN_SIZE));
+  const [cx, cy, cz] = body.center;
+
+  // Determine material
+  const gname = body.group;
+  const groupColor = groupColors[gname] || ghostColor;
+  const isGhostGroup = (gname === 'spring_washers');
+
+  const mat = isGhostGroup
+    ? ghostMat.clone()
+    : new THREE.MeshStandardMaterial({
+        color: groupColor, roughness: 0.3, metalness: 0.5
+      });
+
+  const geo = new THREE.BoxGeometry(sx, sy, sz);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(cx, cy, cz);
+  mesh.castShadow = !isGhostGroup;
+  mesh.receiveShadow = true;
+  mesh.name = `body_${body.id}`;
+  mesh.userData = {
+    bodyId: body.id,
+    group: gname,
+    size: [sx, sy, sz],
+    originalPos: new THREE.Vector3(cx, cy, cz),
+    isGhost: isGhostGroup
+  };
+
+  allBodyMeshes[body.id] = mesh;
+  bodyOriginalPos[body.id] = new THREE.Vector3(cx, cy, cz);
+
+  // Add to group
+  if (!groupMeshes[gname]) {
+    groupMeshes[gname] = new THREE.Group();
+    groupMeshes[gname].name = gname;
+    groupData[gname] = bodyData.groups[gname];
+    scene.add(groupMeshes[gname]);
+  }
+  groupMeshes[gname].add(mesh);
+}
+
+// ── Sidebar: part list ───────────────────────────
+const partListEl = document.getElementById('part-list');
+const groupOrder = ['main_body', 'adjuster_knobs', 'adjuster_screws', 'locking_screws', 'pretension_screw', 'cap_screws', 'spring_washers'];
+
+for (const gname of groupOrder) {
+  const gdata = bodyData.groups[gname];
+  if (!gdata) continue;
+  const btn = document.createElement('button');
+  btn.className = 'part-btn';
+  btn.dataset.group = gname;
+
+  // Color dot
+  const dot = document.createElement('span');
+  dot.style.cssText = `display:inline-block;width:10px;height:10px;border-radius:50%;background:${gdata.color};margin-right:8px;`;
+  btn.appendChild(dot);
+  btn.appendChild(document.createTextNode(gdata.label));
+  btn.addEventListener('click', () => selectGroup(gname));
+  partListEl.appendChild(btn);
+}
+
+// ── Selection ────────────────────────────────────
+let selectedGroup = null;
+let highlightMeshes = [];
+
+function selectGroup(gname) {
+  // Reset previous highlight
+  for (const m of highlightMeshes) {
+    if (m.userData.origMaterial) {
+      m.material = m.userData.origMaterial;
+      delete m.userData.origMaterial;
+    }
+  }
+  highlightMeshes = [];
+
+  if (gname === selectedGroup) {
+    selectedGroup = null;
+    updateSidebar(null);
+    updatePartList(null);
+    return;
+  }
+
+  selectedGroup = gname;
+  const group = groupMeshes[gname];
+  if (!group) return;
+
+  // Highlight all meshes in group
+  const highlightMat = new THREE.MeshStandardMaterial({
+    color: groupColors[gname], roughness: 0.2, metalness: 0.1,
+    emissive: groupColors[gname], emissiveIntensity: 0.5
+  });
+
+  group.traverse(child => {
+    if (child.isMesh && !child.userData.isGhost) {
+      child.userData.origMaterial = child.material;
+      child.material = highlightMat;
+      highlightMeshes.push(child);
+    }
+  });
+
+  updateSidebar(groupData[gname]);
+  updatePartList(gname);
+
+  // Fly to group
+  const box = new THREE.Box3().setFromObject(group);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+  controls.target.lerp(center, 0.4);
+}
+
+function updateSidebar(gdata) {
+  const el = document.getElementById('part-info');
+  if (!gdata) {
+    el.innerHTML = '<div class="placeholder">👆 点击模型上的零件<br>或从下方列表选择</div>';
+    return;
+  }
+  el.innerHTML = `
+    <div class="name">${gdata.label}</div>
+    <div class="en-name">${gdata.en_label}</div>
+    <div class="desc">${gdata.desc}</div>
+  `;
+}
+
+function updatePartList(gname) {
+  document.querySelectorAll('.part-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.group === gname);
+  });
+}
+
+// ── Raycasting ───────────────────────────────────
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+
+container.addEventListener('click', (e) => {
+  const rect = container.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+  // Collect all non-ghost meshes
+  const targets = [];
+  for (const gname of groupOrder) {
+    if (gname === 'spring_washers') continue;
+    const group = groupMeshes[gname];
+    if (group) group.traverse(c => { if (c.isMesh) targets.push(c); });
+  }
+
+  raycaster.setFromCamera(pointer, camera);
+  const intersects = raycaster.intersectObjects(targets, false);
+
+  if (intersects.length > 0) {
+    const obj = intersects[0].object;
+    const gname = obj.userData.group;
+    if (gname && gname !== 'spring_washers') {
+      selectGroup(gname);
+      return;
+    }
+  }
+
+  // Clicked empty - deselect
+  selectGroup(null);
+});
+
+container.addEventListener('pointermove', (e) => {
+  const rect = container.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+  const targets = [];
+  for (const gname of groupOrder) {
+    if (gname === 'spring_washers') continue;
+    const group = groupMeshes[gname];
+    if (group) group.traverse(c => { if (c.isMesh) targets.push(c); });
+  }
+
+  raycaster.setFromCamera(pointer, camera);
+  const intersects = raycaster.intersectObjects(targets, false);
+  container.classList.toggle('pointer', intersects.length > 0);
+});
+
+// ── Modes: Assembled / Exploded / XRay ────────────
+let currentMode = 'assembled';
+
+const explodeOffsets = {
+  main_body:         new THREE.Vector3(0, 0, 0),
+  adjuster_knobs:   new THREE.Vector3(0.6, 0.5, 0.8),
+  adjuster_screws:  new THREE.Vector3(0.4, 0.8, 1.2),
+  locking_screws:   new THREE.Vector3(-0.8, -0.3, 0.6),
+  pretension_screw: new THREE.Vector3(-0.4, 0.6, -0.8),
+  cap_screws:       new THREE.Vector3(0.3, -0.5, -0.5),
+  spring_washers:   new THREE.Vector3(0, -1.2, 0),
+};
+
+function animateToPositions(targetPositions, duration = 800) {
+  const startTime = performance.now();
+  const startPositions = {};
+  for (const [gname, group] of Object.entries(groupMeshes)) {
+    startPositions[gname] = group.position.clone();
+  }
+
+  function animate(time) {
+    const elapsed = time - startTime;
+    const t = Math.min(elapsed / duration, 1.0);
+    const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+    for (const [gname, target] of Object.entries(targetPositions)) {
+      const group = groupMeshes[gname];
+      if (group) {
+        group.position.lerpVectors(startPositions[gname], target, ease);
+      }
+    }
+
+    if (t < 1) requestAnimationFrame(animate);
+  }
+  requestAnimationFrame(animate);
+}
+
+function setMode(mode) {
+  currentMode = mode;
+  document.querySelectorAll('.mode-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === mode);
+  });
+
+  if (mode === 'assembled') {
+    // Reset all to origin
+    const targets = {};
+    for (const gname of Object.keys(groupMeshes)) {
+      targets[gname] = new THREE.Vector3(0, 0, 0);
+    }
+    animateToPositions(targets);
+
+    // Show ghost, restore opacity
+    for (const body of bodyData.bodies) {
+      const mesh = allBodyMeshes[body.id];
+      if (mesh) {
+        mesh.visible = true;
+        if (body.group !== 'spring_washers') {
+          mesh.material.transparent = false;
+          mesh.material.opacity = 1;
+        }
+      }
+    }
+  } else if (mode === 'exploded') {
+    const targets = {};
+    for (const [gname, offset] of Object.entries(explodeOffsets)) {
+      targets[gname] = offset.clone();
+    }
+    animateToPositions(targets);
+  } else if (mode === 'xray') {
+    // Make ghost transparent, keep colored groups solid
+    const targets = {};
+    for (const gname of Object.keys(groupMeshes)) {
+      targets[gname] = new THREE.Vector3(0, 0, 0);
+    }
+    animateToPositions(targets);
+
+    for (const body of bodyData.bodies) {
+      const mesh = allBodyMeshes[body.id];
+      if (mesh && body.group === 'spring_washers') {
+        mesh.visible = false;
+      }
+    }
+  }
+}
+
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => setMode(btn.dataset.mode));
+});
+
+// ── Legend toggle ────────────────────────────────
+let showAll = true;
+document.getElementById('legend-toggle').addEventListener('click', () => {
+  showAll = !showAll;
+  const btn = document.getElementById('legend-toggle');
+  btn.textContent = showAll ? '👁️ 全部显示' : '🎯 仅彩色';
+
+  for (const body of bodyData.bodies) {
+    const mesh = allBodyMeshes[body.id];
+    if (mesh && body.group === 'spring_washers') {
+      mesh.visible = showAll;
+    }
+  }
+});
+
+// ── Resize ───────────────────────────────────────
+function resize() {
+  const w = container.clientWidth;
+  const h = container.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ── Render loop ──────────────────────────────────
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+
+// ── Initial selection ────────────────────────────
+setTimeout(() => selectGroup('main_body'), 600);
+
+console.log('🔬 KS1 精密运动镜架 3D 加载完成');
+console.log(`  34 个 solid body → 7 个功能组`);
+console.log('  模式: 组装 | 分解 | 透视');
+console.log('  BBOX 占位渲染 — 等 FreeCAD 导出真实 mesh 替换');
+</script>
+</body>
+</html>
